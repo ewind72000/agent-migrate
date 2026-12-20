@@ -16,6 +16,20 @@ except ImportError:
     zstd = None
 
 
+def need_zstd() -> None:
+    """缺 zstandard 时**显式跳过并说明原因**，不是默默失败。
+
+    🔴 为什么不是直接 assert 失败：
+       缺依赖和"逻辑写错了"是两种完全不同的红。混在一起会让人
+       对着 9 条红色测试查代码，实际原因是 pip 没装上。
+       CI 里 `Install deps` 那一步会先 hard fail，测试侧再兜一层
+       skip，保证本地缺依赖时也不会误判成代码 bug。
+    """
+    if zstd is None:
+        import pytest
+        pytest.skip("需要 zstandard（本项目必需依赖）：pip install zstandard")
+
+
 def tmpdir(prefix: str = "amtest_") -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix))
 

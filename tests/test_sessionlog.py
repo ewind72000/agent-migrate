@@ -15,12 +15,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest                                    # noqa: E402
 
 from lib import sessionlog                       # noqa: E402
-from tests.conftest import make_dsh_session, tmpdir   # noqa: E402
+from tests.conftest import make_dsh_session, tmpdir, need_zstd   # noqa: E402
+
+
+def setup_module(module):
+    """整个模块都依赖 zstandard：缺了就 skip，别伪装成逻辑错误。"""
+    need_zstd()
 
 
 @pytest.mark.parametrize("events", [0, 1, 19, 500, 7431])
 def test_count_events_across_frames(events):
     """N 条事件就要数出 N 条 —— 不管 N 是多少、不管是不是多帧。"""
+    need_zstd()
     root = tmpdir()
     sid = "session-aaaaaaaa-0000-0000-0000-000000000000"
     p = make_dsh_session(root, sid, events)
@@ -29,6 +35,7 @@ def test_count_events_across_frames(events):
 
 def test_first_frame_is_header_only():
     """帧 0 必须恰好只装一行 header（这是写端硬约束）。"""
+    need_zstd()
     root = tmpdir()
     p = make_dsh_session(root, "session-bbbb", 100)
     raw = p.read_bytes()
@@ -52,6 +59,7 @@ def test_decompressobj_would_be_wrong():
     `decompressobj().decompress()` 开始跨帧了，这条会挂，
     提醒我们回去重读 pitfalls.md。
     """
+    need_zstd()
     import zstandard as zstd
     root = tmpdir()
     p = make_dsh_session(root, "session-cccc", 200)
@@ -66,6 +74,7 @@ def test_decompressobj_would_be_wrong():
 
 def test_size_is_not_event_count():
     """文件大小与事件数不成比例 —— 这正是不能用大小判断内容量的原因。"""
+    need_zstd()
     root = tmpdir()
     small = make_dsh_session(root / "a", "session-dddd", 19)
     big = make_dsh_session(root / "b", "session-eeee", 7431)

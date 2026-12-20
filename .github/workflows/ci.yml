@@ -30,10 +30,17 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # ⚠️ zstandard 是**必需依赖**，不是可选项：没有它，整个
+      # tests/test_sessionlog.py（9 条）会集体 RuntimeError。这批测试守的
+      # 恰恰是 P1 —— 用错读法会把完整会话读成空壳。
+      #
+      # 所以这里必须 hard fail：装不上就停在这一步，让人一眼看到
+      # "是环境问题"，而不是让它伪装成一堆测试失败。
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
           python -m pip install zstandard pytest
+          python -c "import zstandard, pytest; print('zstandard', zstandard.__version__); print('pytest', pytest.__version__)"
 
       # Windows 的 stub（未安装的 Store 版 python3.exe）会"执行成功但什么都不做"，
       # 让后面的闸门测试变成假绿。先断言解释器真的在跑。
@@ -46,8 +53,9 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -q --junitxml=junit.xml
 
-      # 失败时日志拿不出来就只能靠猜。把 junit 落成 artifact，
-      # 让"为什么红"这件事永远可查。
+      # 失败时日志拿不出来就只能靠猜。junit 落 artifact 供事后查，
+      # 同时把失败用例的 message 直接打回 stdout —— 屏幕上看得到，
+      # 不用下载、不用登录。
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -55,6 +63,21 @@ jobs:
           name: junit-${{ matrix.os }}-py${{ matrix.python }}
           path: junit.xml
           if-no-files-found: ignore
+
+      - name: 打印失败用例（便于不看 artifact 也能定位）
+        if: failure()
+        shell: python
+        run: |
+          import glob, sys, xml.etree.ElementTree as ET
+          for p in glob.glob("junit.xml"):
+              root = ET.parse(p).getroot()
+              for tc in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      n = tc.find(tag)
+                      if n is not None:
+                          print(f"### {tc.get('classname')}.{tc.get('name')} [{tag}]")
+                          print((n.get("message") or "")[:2000])
+                          print((n.text or "")[:4000])
 
       # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
       # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
