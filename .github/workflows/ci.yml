@@ -44,7 +44,17 @@ jobs:
         run: python -m compileall -q lib adapters stages
 
       - name: Run tests
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q --junitxml=junit.xml
+
+      # 失败时日志拿不出来就只能靠猜。把 junit 落成 artifact，
+      # 让"为什么红"这件事永远可查。
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.os }}-py${{ matrix.python }}
+          path: junit.xml
+          if-no-files-found: ignore
 
       # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
       # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
