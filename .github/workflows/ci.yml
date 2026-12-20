@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }} / py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install zstandard pytest
+
+      - name: Byte-compile all sources
+        run: python -m compileall -q lib adapters stages
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+  safety-gates:
+    name: 安全闸必须真的拦得住
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install zstandard
+
+      # 这几条不是"功能测试"，是"闸门测试"。
+      # 任何一个没拦住，说明用户可以靠一条管道绕过人工确认。
+      - name: 确认脚本必须拒绝 /dev/null
+        run: |
+          if python3 stages/30_confirm.py < /dev/null; then
+            echo "::error::30_confirm.py 在 /dev/null 下没有被拦住"
+            exit 1
+          fi
+          echo "OK: /dev/null 被拦住"
+
+      - name: 确认脚本必须拒绝管道输入
+        run: |
+          if echo YES | python3 stages/30_confirm.py; then
+            echo "::error::30_confirm.py 被管道输入绕过了"
+            exit 1
+          fi
+          echo "OK: 管道输入被拦住"
+
+      - name: 缺确认记录时 --apply 必须拒跑
+        run: |
+          rm -rf state
+          if echo | python3 stages/50_dsh.py --apply; then
+            echo "::error::无确认记录就放行了 --apply"
+            exit 1
+          fi
+          echo "OK: 缺确认记录被拦住"

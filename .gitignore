@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+
+# 运行状态（含真实路径、规划结果，不应提交）
+state/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+ENV/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 测试产物
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 迁移产物（体积大且含个人数据）
+*.zip
+!tests/fixtures/*.zip
