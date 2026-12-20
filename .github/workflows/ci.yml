@@ -66,7 +66,28 @@ jobs:
               print(r.stderr[-1500:])
 
       - name: Run tests
-        run: python -m pytest tests/ -q --junitxml=junit.xml
+        run: python -m pytest tests/ -q --junitxml=junit.xml -rf
+
+      - name: 计数对照
+        if: always()
+        shell: bash
+        run: |
+          python -c "
+          import xml.etree.ElementTree as ET, sys
+          try:
+              r=ET.parse('junit.xml').getroot()
+          except Exception as e:
+              print('no junit',e); sys.exit(0)
+          s=r if r.tag=='testsuite' else r.find('testsuite')
+          print('tests=%s failures=%s errors=%s skipped=%s'%(s.get('tests'),s.get('failures'),s.get('errors'),s.get('skipped')))
+          for tc in r.iter('testcase'):
+              for t in ('failure','error'):
+                  n=tc.find(t)
+                  if n is not None:
+                      print('FAILED:',tc.get('classname'),'::',tc.get('name'))
+                      print('  msg:',(n.get('message') or '')[:300].replace(chr(10),' | '))
+                      print('  txt:',(n.text or '')[:600].replace(chr(10),' | '))
+          "
 
       # 失败时日志拿不出来就只能靠猜。junit 落 artifact 供事后查，
       # 同时把失败用例的 message 直接打回 stdout —— 屏幕上看得到，
@@ -85,6 +106,17 @@ jobs:
         run: |
           echo "===== junit.xml ====="
           cat junit.xml 2>/dev/null || echo "(no junit.xml)"
+          echo "===== 关键环境 ====="
+          python -c "import sys,locale,os;print('exe',sys.executable);print('fsenc',sys.getfilesystemencoding());print('pref',locale.getpreferredencoding(False));print('gettmpdir',__import__('tempfile').gettempdir())"
+
+      # 临时：把 junit 转到 workflow summary，直接在看板上可读
+      - name: 摘要 · 失败用例
+        if: failure()
+        shell: bash
+        run: |
+          echo '```xml' >> $GITHUB_STEP_SUMMARY
+          head -c 4000 junit.xml >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
 
       # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
       # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
