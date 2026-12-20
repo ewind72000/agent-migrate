@@ -50,6 +50,21 @@ jobs:
       - name: Byte-compile all sources
         run: python -m compileall -q lib adapters stages
 
+      - name: 诊断 · 逐用例求值（临时）
+        if: failure() && runner.os == 'Windows'
+        shell: python
+        run: |
+          import subprocess, sys, glob
+          for f in sorted(glob.glob("tests/test_*.py")):
+              r = subprocess.run([sys.executable, "-m", "pytest", f, "-q",
+                                  "-p", "no:cacheprovider", "--no-header"],
+                                 capture_output=True, text=True)
+              tail = [l for l in r.stdout.strip().splitlines() if l.strip()][-12:]
+              print(f"===== {f} rc={r.returncode} =====")
+              print("\n".join(tail))
+              print("----- stderr -----")
+              print(r.stderr[-1500:])
+
       - name: Run tests
         run: python -m pytest tests/ -q --junitxml=junit.xml
 
@@ -66,18 +81,10 @@ jobs:
 
       - name: 打印失败用例（便于不看 artifact 也能定位）
         if: failure()
-        shell: python
+        shell: bash
         run: |
-          import glob, sys, xml.etree.ElementTree as ET
-          for p in glob.glob("junit.xml"):
-              root = ET.parse(p).getroot()
-              for tc in root.iter("testcase"):
-                  for tag in ("failure", "error"):
-                      n = tc.find(tag)
-                      if n is not None:
-                          print(f"### {tc.get('classname')}.{tc.get('name')} [{tag}]")
-                          print((n.get("message") or "")[:2000])
-                          print((n.text or "")[:4000])
+          echo "===== junit.xml ====="
+          cat junit.xml 2>/dev/null || echo "(no junit.xml)"
 
       # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
       # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
