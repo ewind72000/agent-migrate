@@ -28,8 +28,48 @@ STATE = HERE / "state"
 STATE.mkdir(parents=True, exist_ok=True)
 LOG_PATH = STATE / "run.log"
 
+
+# ── 输出编码兜底 ─────────────────────────────────────────────────
+def _force_utf8_stream(stream) -> None:
+    """把 stdout/stderr 钉死在 UTF-8，编不出来的字符替换掉而不是抛异常。
+
+    🔴 为什么必须这么做（P8）：
+       Windows 非交互进程的 stdout 默认跟随 ANSI 代码页（西文机器是 cp1252，
+       中文机器是 cp936）。本项目所有面向人的提示都是中文，一旦 `print`
+       撞上非 UTF-8 代码页就会抛 `UnicodeEncodeError` ——
+
+       结果不是"显示成乱码"，而是**那一行根本没打出来**，进程带着
+       129 退出码死掉。这时调用方（包括 CI 和 Agent）既看不到「不是终端」
+       这类关键结论，也看不到任何原因，只能看到半截横线。
+
+       踩坑现场：Windows 上 `python -m pytest` 全绿，GitHub Actions 的
+       windows-latest 三个 job 全红 —— 差别只在后者默认代码页是 cp1252。
+
+       注意：`reconfigure` 改的是 Python 侧的 TextIOWrapper，对 Python 自己的
+       `print` 已经足够；但 C 层（如 `_emit` 里 `print(flush=True)` 之外的
+       原生库输出）仍走控制台代码页。本项目没有这类原生输出，故不额外
+       `os.dup2`，避免在 Windows 上引入新的句柄泄漏风险。
+    """
+    try:
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def utf8_stdio() -> None:
+    """入口统一调用一次：让本进程与后续 print 永远不因编码而崩。"""
+    _force_utf8_stream(getattr(sys, "stdout", None))
+    _force_utf8_stream(getattr(sys, "stderr", None))
+
+
+utf8_stdio()
+
 # ── 颜色（非 TTY 自动关闭）──────────────────────────────────────
-_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+try:
+    _USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+except Exception:
+    _USE_COLOR = False
 
 
 def _c(code: str, s: str) -> str:

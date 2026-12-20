@@ -61,6 +61,35 @@ def test_confirm_script_refuses_non_tty():
     assert "不是终端" in r.stdout + r.stderr
 
 
+# ── P8 · 输出编码不得让安全提示静默消失 ────────────────────────
+def test_refusal_message_survives_non_utf8_codepage():
+    """非 UTF-8 代码页下，「不是终端」也必须真的打印出来。
+
+    🔴 这是 P8 的回归锁：
+       Windows 非交互进程默认跟随 ANSI 代码页（西文机器 cp1252）。
+       修复前，`ui.fail("...不是终端...")` 会抛 UnicodeEncodeError，
+       **那一行根本没被打印**，进程带 129 退出，调用方只看到半截横线，
+       既不知道被拦住了，也不知道为什么。
+
+       注意断言用 **bytes 层面的 utf-8 解码**，因为要验证的正是
+       "子进程输出的字节是合法 UTF-8" 这件事本身，
+       而不是父进程有没有帮忙兜底。
+    """
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1252"
+    r = subprocess.run([sys.executable, str(ROOT / "stages" / "30_confirm.py")],
+                       stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=60,
+                       cwd=str(ROOT), env=env)
+    assert r.returncode != 0
+    raw = r.stdout + r.stderr
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        pytest.fail(f"子进程输出不是合法 UTF-8（P8 复发）：{e}\nraw={raw[-300:]!r}")
+    assert "不是终端" in text, f"拒绝理由被吞掉了，实际输出：{text[-300:]!r}"
+
+
 # ── P5 · 确认记录绑定 ────────────────────────────────────────
 def test_confirm_fingerprint_mismatch(tmp_path, monkeypatch):
     from lib import confirm, ui

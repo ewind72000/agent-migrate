@@ -262,6 +262,45 @@ log("SHA 一致")
 
 ---
 
+## P12 · 安全提示在非 UTF-8 代码页下被静默吞掉
+
+**现象**：Windows 本地 `pytest` 全绿，GitHub Actions `windows-latest` 三个 job
+全红，`ubuntu-latest / py3.9` 也红，而 `macos-latest` 全绿。
+
+**根因**：这是两个独立问题被同一条红掩盖了。
+
+1. **编码（真 bug）**：Windows 非交互进程的 stdout 跟随 ANSI 代码页（西文机器
+   cp1252）。本项目所有面向人的提示都是中文，`ui.fail("…不是终端…")` 一执行
+   就抛 `UnicodeEncodeError`。
+   后果**不是显示成乱码，而是那一行根本没打印**，进程带 129 退出。调用方看到
+   的只有半截横线 —— 既不知道被拦住，也不知道为什么。这正是安全提示**最不能
+   出问题的地方**：它消失得毫无声息。
+   macOS 默认 UTF-8，所以同一个 bug 在 mac 上永远暴露不出来。
+
+2. **环境（配置债）**：矩阵里的 `3.9` 已经不可得。Python 3.9 于 2025-10-31
+   EOL；`actions/python-versions` 的 manifest 里 **3.9.x 全系没有 win32
+   产物**（最新收录 3.9.25，只有 darwin 与 linux），`ubuntu-latest`(24.04)
+   也没有对应预编译包。表现是 `Set up Python` 这一步就失败。
+
+**为什么没被拦住**：本地开发机是 UTF-8 且装了 3.13，**两个失败条件在本机都
+不存在**。"本地全绿"被当成了"CI 会绿"的证据 —— 但本地环境和 CI 环境差得
+最远的从来不是代码逻辑，而是**编码、代码页、还有"这个版本还在不在"**。
+
+**现在怎么拦**：
+
+- `lib/ui.py` 在 import 时调用 `utf8_stdio()`，把 stdout/stderr 钉在
+  `utf-8` + `errors="replace"`。宁可显示成 `?`，也不能抛异常吞掉整行。
+- `tests/test_safety.py::test_refusal_message_survives_non_utf8_codepage`
+  在 `PYTHONIOENCODING=cp1252` 下跑，且**按 bytes 解码 UTF-8 断言** ——
+  验证的是子进程输出的字节本身合法，而不是父进程有没有帮忙兜底。
+- CI 矩阵去掉 3.9（EOL + 无预编译包），并在 Windows 上额外跑一遍
+  「强制非 UTF-8 代码页」的闸门测试，防止以后有人把兜底改掉而 CI 仍全绿。
+
+**教训**：红着的 CI 比没有 CI 更危险 —— 它会训练人忽略红色。修不通的环境
+要**删掉并写清楚为什么删**，不能留在矩阵里长期发红。
+
+---
+
 ## 如何加一条
 
 踩到新坑时，按上面格式追加。请务必写清**"为什么没被拦住"** ——

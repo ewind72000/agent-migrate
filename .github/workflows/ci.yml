@@ -13,8 +13,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # ── 为什么没有 3.9 ────────────────────────────────────────
+        # Python 3.9 已于 2025-10-31 EOL（官方 ended），且 actions/
+        # python-versions 的 manifest 里 **3.9.x 全系都没有 win32 产物**
+        # （最新收录到 3.9.25，只有 darwin 与 linux），
+        # ubuntu-latest(24.04) 也没有对应的预编译包。
+        # 硬留着只会让 gate 永远红，红着就没人看了 —— 那才是真的不安全。
+        # ─────────────────────────────────────────────────────────
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.9", "3.11", "3.13"]
+        python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
@@ -28,11 +35,25 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install zstandard pytest
 
+      # Windows 的 stub（未安装的 Store 版 python3.exe）会"执行成功但什么都不做"，
+      # 让后面的闸门测试变成假绿。先断言解释器真的在跑。
+      - name: 确认解释器真的可执行
+        run: python -c "import sys; print(sys.version)"
+
       - name: Byte-compile all sources
         run: python -m compileall -q lib adapters stages
 
       - name: Run tests
         run: python -m pytest tests/ -q
+
+      # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
+      # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
+      # 防止以后有人把 ui.py 的编码兜底改掉而 CI 仍然全绿。
+      - name: Run tests (forced non-UTF8 codepage)
+        if: runner.os == 'Windows'
+        env:
+          PYTHONIOENCODING: cp1252
+        run: python -m pytest tests/test_safety.py -q
 
   safety-gates:
     name: 安全闸必须真的拦得住
