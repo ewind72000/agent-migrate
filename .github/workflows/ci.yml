@@ -51,7 +51,7 @@ jobs:
         run: python -m compileall -q lib adapters stages
 
       - name: 诊断 · 逐用例求值（临时）
-        if: failure() && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: python
         run: |
           import subprocess, sys, glob
