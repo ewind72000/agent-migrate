@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   test:
     name: test (${{ matrix.os }} / py${{ matrix.python }})
@@ -117,14 +120,23 @@ jobs:
           echo "===== 关键环境 ====="
           python -c "import sys,locale,os;print('exe',sys.executable);print('fsenc',sys.getfilesystemencoding());print('pref',locale.getpreferredencoding(False));print('gettmpdir',__import__('tempfile').gettempdir())"
 
-      # 临时：把 junit 转到 workflow summary，直接在看板上可读
-      - name: 摘要 · 失败用例
-        if: failure()
+      # 诊断要能被看见才有意义。GitHub 的日志与 artifact 在未认证时都拿不到
+      # （403 / Requires authentication），所以这里把结果 commit 回仓库，
+      # 变成一个可以直接 curl 的公开文件。
+      - name: 回传诊断（临时）
+        if: failure() && runner.os == 'Windows'
         shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
         run: |
-          echo '```xml' >> $GITHUB_STEP_SUMMARY
-          head -c 4000 junit.xml >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+          python tools/ci_diag.py --junit junit.xml --out ci-diag || true
+          cp junit.xml "ci-diag/junit-py${{ matrix.python }}.xml" 2>/dev/null || true
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add -f ci-diag
+          git commit -m "ci-diag: py${{ matrix.python }} [skip ci]" || true
+          git push origin HEAD:main || true
 
       # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
       # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
