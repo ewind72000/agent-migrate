@@ -294,10 +294,54 @@ log("SHA 一致")
   在 `PYTHONIOENCODING=cp1252` 下跑，且**按 bytes 解码 UTF-8 断言** ——
   验证的是子进程输出的字节本身合法，而不是父进程有没有帮忙兜底。
 - CI 矩阵去掉 3.9（EOL + 无预编译包），并在 Windows 上额外跑一遍
-  「强制非 UTF-8 代码页」的闸门测试，防止以后有人把兜底改掉而 CI 仍全绿。
+  「非 UTF-8 locale」的闸门测试，防止以后有人把兜底改掉而 CI 仍全绿。
 
 **教训**：红着的 CI 比没有 CI 更危险 —— 它会训练人忽略红色。修不通的环境
 要**删掉并写清楚为什么删**，不能留在矩阵里长期发红。
+
+---
+
+## P13 · 父进程解码失败让 `r.stdout` 变成 None
+
+> 这是 P12 的**第二层**。修完 P12（子进程输出 UTF-8）之后 CI 仍然红，
+> 根因在这里 —— 而且它比 P12 更隐蔽。
+
+**现象**：`TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'`，
+指向 `assert "不是终端" in r.stdout + r.stderr` 这一行。看起来像"断言写法有问题"。
+
+**根因**：`subprocess.run(..., text=True)` 用**父进程的 locale 编码**解码子进程
+输出：中文 Windows 是 `gbk`，CI 是 `cp1252`。而 P12 修完之后子进程已经在输出
+UTF-8 —— 两边不匹配，父进程解码抛 `UnicodeDecodeError`，
+**`r.stdout` 直接变成 `None`**，下一行做字符串加法就炸。
+
+**为什么没被拦住，而且修了两轮还是红**：
+
+1. 报错信息（`TypeError`）指向加法，不指向解码，**误导性强**。
+2. 真正的原因藏在 pytest 的 warning 里（`PytestUnhandledThreadExceptionWarning:
+   UnicodeDecodeError: 'gbk' codec can't decode byte 0xae`），
+   它被当成 warning 打印，**不在 failure 摘要里**。
+3. 它只在"父进程 locale 非 UTF-8"时出现。开发机是 UTF-8，永远看不见。
+4. 我第一轮"修复"在子进程侧（P12），方向对但不充分，反而**制造了**
+   父进程解不了的 UTF-8 字节 —— 修复本身成了新故障的触发器。
+
+**现在怎么拦**：`tests/test_safety.py` 提供统一的 `run_py()`，
+显式 `encoding="utf-8", errors="replace"`，**不再用 `text=True`**：
+
+```python
+_SUBPROC = dict(capture_output=True, encoding="utf-8", errors="replace")
+def run_py(args, **kw):
+    opts = {**_SUBPROC, "timeout": 60, "cwd": str(ROOT)}
+    opts.update(kw)
+    return subprocess.run([sys.executable, *args], **opts)
+```
+
+且 CI 在 Windows 上额外跑一遍 `PYTHONIOENCODING=cp1252 + PYTHONUTF8=0`，
+把"脏 locale"变成每次必跑的条件，而不是碰运气。
+
+**教训（这一条最值钱）**：**管道两侧的编码必须显式对齐。**
+只修一端，等于把故障从"上游炸"变成"下游炸"，而且责任更难追。
+看到 `TypeError` 里出现 `NoneType` 参与运算，先怀疑**上一行那个函数的返回值
+为什么是 None**，而不是去改这一行的运算。
 
 ---
 

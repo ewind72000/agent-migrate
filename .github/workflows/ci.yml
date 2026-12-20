@@ -6,9 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   test:
     name: test (${{ matrix.os }} / py${{ matrix.python }})
@@ -17,11 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         # ── 为什么没有 3.9 ────────────────────────────────────────
-        # Python 3.9 已于 2025-10-31 EOL（官方 ended），且 actions/
-        # python-versions 的 manifest 里 **3.9.x 全系都没有 win32 产物**
-        # （最新收录到 3.9.25，只有 darwin 与 linux），
-        # ubuntu-latest(24.04) 也没有对应的预编译包。
-        # 硬留着只会让 gate 永远红，红着就没人看了 —— 那才是真的不安全。
+        # Python 3.9 已于 2025-10-31 EOL；actions/python-versions 的
+        # manifest 里 3.9.x **全系没有 win32 产物**（最新 3.9.25 只有
+        # darwin 与 linux），ubuntu-latest(24.04) 也没有对应预编译包。
+        # 留着只会让 gate 长期发红 —— 而长期发红的 CI 会训练人忽略红色，
+        # 那比没有 CI 更危险。
         # ─────────────────────────────────────────────────────────
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.11", "3.12", "3.13"]
@@ -33,76 +30,39 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # ⚠️ zstandard 是**必需依赖**，不是可选项：没有它，整个
-      # tests/test_sessionlog.py（9 条）会集体 RuntimeError。这批测试守的
-      # 恰恰是 P1 —— 用错读法会把完整会话读成空壳。
-      #
-      # 所以这里必须 hard fail：装不上就停在这一步，让人一眼看到
-      # "是环境问题"，而不是让它伪装成一堆测试失败。
+      # ⚠️ zstandard 是**必需依赖**：没有它，tests/test_sessionlog.py 的
+      # 9 条会集体 RuntimeError，而它们守的正是 P1（用错读法会把完整会话
+      # 读成空壳）。所以这里 hard fail：装不上就停在这一步，
+      # 让人一眼看到"是环境问题"，而不是伪装成一堆测试失败。
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
           python -m pip install zstandard pytest
           python -c "import zstandard, pytest; print('zstandard', zstandard.__version__); print('pytest', pytest.__version__)"
 
-      # Windows 的 stub（未安装的 Store 版 python3.exe）会"执行成功但什么都不做"，
+      # Windows 的 Store stub（未安装的 python3.exe）会"执行成功但什么都不做"，
       # 让后面的闸门测试变成假绿。先断言解释器真的在跑。
       - name: 确认解释器真的可执行
         run: python -c "import sys; print(sys.version)"
 
       - name: Byte-compile all sources
-        run: python -m compileall -q lib adapters stages
-
-      - name: 诊断 · 逐用例求值（临时）
-        if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import subprocess, sys, glob
-          for f in sorted(glob.glob("tests/test_*.py")):
-              r = subprocess.run([sys.executable, "-m", "pytest", f, "-q",
-                                  "-p", "no:cacheprovider", "--no-header"],
-                                 capture_output=True, text=True)
-              tail = [l for l in r.stdout.strip().splitlines() if l.strip()][-12:]
-              print(f"===== {f} rc={r.returncode} =====")
-              print("\n".join(tail))
-              print("----- stderr -----")
-              print(r.stderr[-1500:])
+        run: python -m compileall -q lib adapters stages tools
 
       - name: Run tests
-        run: python -m pytest tests/ -q --junitxml=junit.xml -rf
+        run: python -m pytest tests/ -q --junitxml=junit.xml
 
-      - name: 计数对照
-        if: always()
-        shell: python
+      # P9 的复现条件：父进程 locale 非 UTF-8。
+      # 正常那一步在 Ubuntu/macOS 上是 UTF-8，永远暴露不了这个问题 ——
+      # 这一条专门在"脏 locale"下再跑一遍，防止有人把
+      # tests/test_safety.py 里的 run_py(encoding="utf-8") 改回 text=True。
+      - name: Run tests (non-UTF8 locale)
+        if: runner.os == 'Windows'
         env:
-          PYTHONIOENCODING: utf-8
-          PYTHONUTF8: "1"
-        run: |
-          import xml.etree.ElementTree as ET, sys, glob
-          files = glob.glob("junit.xml")
-          print("junit files:", files)
-          if not files:
-              print("NO JUNIT"); sys.exit(0)
-          try:
-              r = ET.parse(files[0]).getroot()
-          except Exception as e:
-              print("PARSE FAIL:", repr(e))
-              print(open(files[0], encoding="utf-8", errors="replace").read()[:3000])
-              sys.exit(0)
-          s = r if r.tag == "testsuite" else r.find("testsuite")
-          print("tests=%s failures=%s errors=%s skipped=%s" % (
-              s.get("tests"), s.get("failures"), s.get("errors"), s.get("skipped")))
-          for tc in r.iter("testcase"):
-              for t in ("failure", "error"):
-                  n = tc.find(t)
-                  if n is not None:
-                      print("FAILED:", tc.get("classname"), "::", tc.get("name"))
-                      print("  msg:", (n.get("message") or "")[:400])
-                      print("  txt:", (n.text or "")[:800])
+          PYTHONIOENCODING: cp1252
+          PYTHONUTF8: "0"
+        run: python -m pytest tests/test_safety.py -q
 
-      # 失败时日志拿不出来就只能靠猜。junit 落 artifact 供事后查，
-      # 同时把失败用例的 message 直接打回 stdout —— 屏幕上看得到，
-      # 不用下载、不用登录。
+      # junit 落 artifact：失败原因的完整堆栈留档。
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -111,41 +71,10 @@ jobs:
           path: junit.xml
           if-no-files-found: ignore
 
-      - name: 打印失败用例（便于不看 artifact 也能定位）
+      # 失败时把结论直接打到 stdout，屏幕上看得到，不用下载 artifact。
+      - name: 失败摘要
         if: failure()
-        shell: bash
-        run: |
-          echo "===== junit.xml ====="
-          cat junit.xml 2>/dev/null || echo "(no junit.xml)"
-          echo "===== 关键环境 ====="
-          python -c "import sys,locale,os;print('exe',sys.executable);print('fsenc',sys.getfilesystemencoding());print('pref',locale.getpreferredencoding(False));print('gettmpdir',__import__('tempfile').gettempdir())"
-
-      # 诊断要能被看见才有意义。GitHub 的日志与 artifact 在未认证时都拿不到
-      # （403 / Requires authentication），所以这里把结果 commit 回仓库，
-      # 变成一个可以直接 curl 的公开文件。
-      - name: 回传诊断（临时）
-        if: failure() && runner.os == 'Windows'
-        shell: bash
-        env:
-          PYTHONIOENCODING: utf-8
-          PYTHONUTF8: "1"
-        run: |
-          python tools/ci_diag.py --junit junit.xml --out ci-diag || true
-          cp junit.xml "ci-diag/junit-py${{ matrix.python }}.xml" 2>/dev/null || true
-          git config user.name "ci-bot"
-          git config user.email "ci-bot@users.noreply.github.com"
-          git add -f ci-diag
-          git commit -m "ci-diag: py${{ matrix.python }} [skip ci]" || true
-          git push origin HEAD:main || true
-
-      # Windows 默认代码页非 UTF-8，是 P8 的复现条件。
-      # 这一步专门在"脏代码页"下再跑一遍闸门相关测试，
-      # 防止以后有人把 ui.py 的编码兜底改掉而 CI 仍然全绿。
-      - name: Run tests (forced non-UTF8 codepage)
-        if: runner.os == 'Windows'
-        env:
-          PYTHONIOENCODING: cp1252
-        run: python -m pytest tests/test_safety.py -q
+        run: python tools/ci_diag.py --junit junit.xml
 
   safety-gates:
     name: 安全闸必须真的拦得住
@@ -161,7 +90,7 @@ jobs:
       # 任何一个没拦住，说明用户可以靠一条管道绕过人工确认。
       - name: 确认脚本必须拒绝 /dev/null
         run: |
-          if python3 stages/30_confirm.py < /dev/null; then
+          if python stages/30_confirm.py < /dev/null; then
             echo "::error::30_confirm.py 在 /dev/null 下没有被拦住"
             exit 1
           fi
@@ -169,7 +98,7 @@ jobs:
 
       - name: 确认脚本必须拒绝管道输入
         run: |
-          if echo YES | python3 stages/30_confirm.py; then
+          if echo YES | python stages/30_confirm.py; then
             echo "::error::30_confirm.py 被管道输入绕过了"
             exit 1
           fi
@@ -178,7 +107,7 @@ jobs:
       - name: 缺确认记录时 --apply 必须拒跑
         run: |
           rm -rf state
-          if echo | python3 stages/50_dsh.py --apply; then
+          if echo | python stages/50_dsh.py --apply; then
             echo "::error::无确认记录就放行了 --apply"
             exit 1
           fi
