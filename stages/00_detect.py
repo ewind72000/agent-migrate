@@ -82,7 +82,7 @@ def main() -> int:
     ui.hr()
     ui.ok(f"已写入 {ui.STATE / 'answers.json'}")
     ui.log("")
-    ui.log("  下一步：python3 stages/10_verify.py")
+    ui.log("  下一步：python3 stages/20_plan.py --source <产品> [--target <产品>]")
     return 0
 
 
