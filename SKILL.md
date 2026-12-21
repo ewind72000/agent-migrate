@@ -1,8 +1,8 @@
 ---
 name: agent-migrate
-description: 把一个 AI Agent 运行时的全部资产（会话历史、记忆、人格文件、技能、定时任务、工作区）安全迁移到另一个运行时或另一台机器。当用户提到「迁移 Agent」「换电脑后恢复会话」「WorkBuddy 迁到 DSH」「claude code 备份恢复」「会话历史搬迁」「迁移后会话不见了」「目标机已有会话会不会被覆盖」时使用。内置四道安全闸与跨产品 id 归一化交叉校验，默认只读、默认不覆盖。
+description: 把一个 AI Agent 运行时的全部资产（会话历史、记忆、人格文件、技能、定时任务、工作区）安全迁移到另一个运行时或另一台机器；也支持把 WorkBuddy 迁移助手导出的 zip 包恢复到本机 DSH / 本机 WorkBuddy。当用户提到「迁移 Agent」「换电脑后恢复会话」「迁移包恢复」「WorkBuddy 迁到 DSH」「claude code 备份恢复」「会话历史搬迁」「迁移后会话不见了」「目标机已有会话会不会被覆盖」时使用。内置四道安全闸与跨产品 id 归一化交叉校验，默认只读、默认不覆盖。
 origin: custom
-version: 1.0.0
+version: 1.1.0
 ---
 
 # agent-migrate · Agent 资产迁移
@@ -72,6 +72,41 @@ version: 1.0.0
 ### 闸 4 · 撞车预检
 
 写入前扫目标机已有会话 id，与源 id 取交集。命中就停，一个字节都不写。
+
+## 迁移包 → 本机 DSH / 本机 WorkBuddy（阶段 70）
+
+输入是 **WorkBuddy 迁移助手导出的 zip** 时，不要硬套 `20_plan → 50_dsh`
+（那是两个运行中目录之间的迁移）。新入口：
+
+```text
+stages/70_package_restore.py plan --product dsh|workbuddy \
+  --package wb.zip --target <目标根> \
+  [--workspace-package wb-workspaces.zip --workspace-destination <空目录>] \
+  [--claw-package claw-workspaces.zip --claw-destination <空目录>] \
+  [--workspace-path <DSH 工作区>] [--importer <import.py>] \
+  [--with-skills] [--include-credentials] [--allow-skipped]
+
+python3 stages/70_package_restore.py confirm   # 真终端，输入 YES
+python3 stages/70_package_restore.py apply
+python3 stages/70_package_restore.py verify
+```
+
+两种产品的分工必须分清：
+
+- **DSH**：会话走仓库内 `lib/wb2dsh.py`（先 `--inspect` 再 `--apply`）；只有
+  `--with-skills` 才复制 `skills/`，同名目录跳过；`--workspace-path` 必填；目标已有
+  同 id 会话时直接拦截，不做覆盖。
+- **WorkBuddy**：主包（DB 等）交给外部 `workbuddy-migration-assistant` 的
+  `scripts/import.py`，本阶段只做 dry-run / apply 编排；导入器不内嵌、不 vendor
+  （无许可证）。运行中的 WorkBuddy 会在 plan 阶段警告、apply 阶段拒绝写入。
+- **两种产品共同**：`wb-workspaces.zip` / `claw-workspaces.zip` 由本阶段的
+  `lib/pkg.py` 安全解压，不把大包交给 importer；解压目标必须为空，且 apply 前会
+  再检查一次；不传 `--overwrite`；默认不迁移凭据。
+
+计划阶段只读；确认闸绑定 plan 指纹与目标根目录；apply 前重新校验包身份（大小 +
+mtime_ns）和主包 checksums。`pkg.py` 会把重复条目、CRC 冲突、symlink、路径穿越
+分别列为体检项，而不是直接解压。详细命令与实测经验见
+`docs/package-restore.md`。
 
 ## 现在就做：核对当前环境
 

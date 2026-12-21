@@ -49,5 +49,10 @@ cat <<'MSG'
      python3 stages/50_dsh.py               # DSH 体检
      python3 stages/60_verify.py            # 验收
 
+  如果输入是「WorkBuddy 迁移助手导出的 zip 包」，不要走上面的运行目录流程，
+  改用新入口（DSH / WorkBuddy 两个目标都支持）：
+
+     python3 stages/70_package_restore.py --help
+
 MSG
 exit 0

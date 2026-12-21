@@ -69,6 +69,39 @@ python3 stages/60_verify.py            # 验收
 bash run.sh    # 跑到「需要人工确认」就停，exit 0
 ```
 
+### 迁移包恢复到本机（阶段 70）
+
+如果输入是 **WorkBuddy 迁移助手导出的 zip 包**，而不是正在运行的目录，走
+`70_package_restore.py`（DSH 与 WorkBuddy 两个目标都支持；详见
+[docs/package-restore.md](docs/package-restore.md)）：
+
+```bash
+# 恢复到本机 DSH（会话 + 可选 skills；工作区/Claw 由本阶段安全解压）
+python3 stages/70_package_restore.py plan --product dsh \
+  --package /path/wb.zip \
+  --workspace-package /path/wb-workspaces.zip \
+  --workspace-destination /path/restored-workspaces \
+  --workspace-path /path/dsh/workspace --with-skills
+python3 stages/70_package_restore.py confirm   # 必须在真终端
+python3 stages/70_package_restore.py apply
+python3 stages/70_package_restore.py verify
+
+# 恢复到本机 WorkBuddy（主包交给外部迁移助手 import.py）
+python3 stages/70_package_restore.py plan --product workbuddy \
+  --package /path/wb.zip --target ~/.workbuddy \
+  --importer ~/.workbuddy/skills/workbuddy-migration-assistant/scripts/import.py \
+  --workspace-package /path/wb-workspaces.zip \
+  --workspace-destination /path/wb-restored-workspaces
+python3 stages/70_package_restore.py confirm
+python3 stages/70_package_restore.py apply
+python3 stages/70_package_restore.py verify
+```
+
+WorkBuddy 迁移助手的 `scripts/import.py` 是外部可选依赖，本项目不复制其代码；
+阶段 70 默认不覆盖已有 DSH 会话、不覆盖同名 skills，并且在 apply 前再次检查大包
+目标仍为空。工作区/Claw 包由 `lib/pkg.py` 严格解压（路径穿越、symlink、CRC 冲突
+和 manifest 校验）。
+
 ---
 
 ## 四道闸
@@ -208,6 +241,8 @@ agent-migrate/
 │   ├── ui.py             # 日志 / TTY 探针 / 状态读写
 │   ├── paths.py          # 跨平台路径（POSIX 拼接、挂载点判断）
 │   ├── archive.py        # zip 清单 / 安全解压 / 重名去重
+│   ├── pkg.py            # 迁移包体检 / checksums / 严格安全解压
+│   ├── pkg_restore.py    # 迁移包 → 本机 DSH / WorkBuddy 编排
 │   ├── sessionlog.py     # 🔴 多帧压缩流读取（正确读法在这）
 │   ├── overwrite.py      # 覆盖策略矩阵
 │   ├── collide.py        # 撞车检测
@@ -225,6 +260,7 @@ agent-migrate/
 │   ├── 40_import.py
 │   ├── 50_dsh.py
 │   ├── 60_verify.py
+│   ├── 70_package_restore.py  # 迁移包 → 本机 DSH / WorkBuddy
 │   └── collide_report.py # 只读诊断
 ├── tests/
 └── docs/
@@ -263,6 +299,9 @@ register(Adapter(
 
 - Python ≥ 3.9
 - `zstandard`（读 DSH 等多帧压缩会话时必需）
+- WorkBuddy 侧恢复可选依赖：外部 `workbuddy-migration-assistant` 的
+  `scripts/import.py`（无内置许可证，不进本仓库；用 `--importer`、环境变量
+  `WORKBUDDY_IMPORTER` 或默认发现路径指定）
 - Windows / Linux / macOS / fnOS 均可
 
 ```bash
