@@ -121,7 +121,8 @@ python3 import.py --package <主包> --target <目标> \
 - WorkBuddy 应用必须在完全退出后才写 DB；
 - DSH 与 WorkBuddy 的 skills 同名不覆盖；技能选择需要显式 --with-skills；
 - 外部工具只做可发现依赖，不复制无许可证代码；
-- 每个阶段都留下 plan / confirm / apply / verify 证据，而不是只输出一句“成功”。
+- 每个阶段都留下 plan / confirm / apply / verify 证据，而不是只输出一句“成功”；
+- 恢复 `claw-workspaces.zip` 后，WorkBuddy 与 DSH 的 `Claw` 是两份不同宿主的运行时副本，不是同一份代码：两者的 `ROOT`、Python/Node 探测不同。同名的 `sync_obsidian.py`、`v5b_tail.py` 等业务脚本必须分别在 `workbuddy` / `main` 分支维护，禁止整文件互拷；验收要各跑对应解释器，并用 `--no-remote` 做一次干跑。
 
 ## 与旧 archive 工具的区别
 
