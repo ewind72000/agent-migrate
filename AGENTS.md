@@ -21,3 +21,10 @@
 ## 回滚
 
 - 共享分支回滚用 `git revert`；禁止在 `main` 上 `git reset --hard`。
+
+## 本地质量门禁（P2）
+
+- 首次使用 pre-commit：`python -m pip install pre-commit && pre-commit install`。
+- 提交前可手动跑全量：`pre-commit run --all-files`；它会检查大文件、冲突标记、行尾空白，并用 gitleaks 扫描暂存内容。
+- `Security` workflow 在 CI 中单独跑 gitleaks；本地没有 gitleaks 时按官方安装说明安装。
+- 只读代码可用 sparse-checkout；迁移/恢复脚本必须在完整 checkout 上运行。

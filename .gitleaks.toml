@@ -1,0 +1,13 @@
+title = "agent-migrate gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known fixture and generated sample paths"
+paths = [
+  '''(^|/)tests?/fixtures/''',
+  '''(^|/)docs?/fixtures/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.venv/''',
+]
